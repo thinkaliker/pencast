@@ -1,0 +1,18 @@
+# Copy to penrelay.conf (ignored by git) and fill in both addresses. On Tailscale, `tailscale ip -4` prints them.
+# This Mac's address: the only one PenRelay listens on.
+PENRELAY_BIND=
+# The tablet's address: packets from anywhere else are dropped.
+PENRELAY_ALLOW=
+# Lift the pen after this many milliseconds without a pen packet, so a lost connection cannot leave the mouse button held.
+#PENRELAY_TIMEOUT_MS=500
+# Stroke filter. These are the standard values. 0 turns a part off, which makes the pen more direct; if your app smooths
+# strokes itself, try all four at 0. Restart PenRelay after a change.
+# Smoothing, 0 to 0.9: how much of the previous position stays in each new one.
+#PENRELAY_SMOOTHING=0.45
+# Samples held back, 0 to 10, to remove a backward hook at lift-off. It removes hooks shorter than this many samples, and
+# the stroke runs this many samples late.
+#PENRELAY_HOLD=3
+# Start zone in points, 0 to 20: the stroke moves only once the pen is this far from where it touched down.
+#PENRELAY_START_ZONE=3
+# Minimum move in points, 0 to 5: smaller moves are skipped, along with their pressure changes.
+#PENRELAY_MIN_MOVE=0.6

@@ -15,7 +15,8 @@ class PenCast : NativeWindow {
   [DllImport("hid.dll")] static extern int HidP_GetUsageValue(int type, ushort page, ushort link, ushort usage, out uint val, IntPtr ppd, byte[] rpt, uint len);
   [DllImport("hid.dll")] static extern int HidP_GetUsages(int type, ushort page, ushort link, ushort[] usages, ref uint n, IntPtr ppd, byte[] rpt, uint len);
   const ushort DIG = 0x0D, GEN = 0x01;
-  class Dev { public IntPtr ppd; public ushort link; public double xmax = 1, ymax = 1, pmax = 1, tmax = 0; public List<ushort> fingers = new List<ushort>(); }
+  class Axis { public int bits, min, max; }   // logical size and range of a signed value; max 0 = the pen has no such axis
+  class Dev { public IntPtr ppd; public ushort link; public double xmax = 1, ymax = 1, pmax = 1; public Axis tiltX = new Axis(), tiltY = new Axis(); public List<ushort> fingers = new List<ushort>(); }
   Dictionary<uint, double[]> touch = new Dictionary<uint, double[]>(); int lastN;
   Dictionary<IntPtr, Dev> devs = new Dictionary<IntPtr, Dev>();
   UdpClient udp; static StreamWriter log; long n;
@@ -61,11 +62,37 @@ class PenCast : NativeWindow {
       if (page == GEN && usage == 0x30) { d.xmax = lmax; if (d.link == 0) d.link = link; }
       if (page == GEN && usage == 0x31) d.ymax = lmax;
       if (page == DIG && usage == 0x30) d.pmax = lmax;
-      if (page == DIG && usage == 0x3D) d.tmax = lmax;
+      if (page == DIG && (usage == 0x3D || usage == 0x3E)) {
+        var a = usage == 0x3D ? d.tiltX : d.tiltY; a.bits = BitConverter.ToUInt16(vc, o + 18); a.min = BitConverter.ToInt32(vc, o + 40); a.max = lmax;
+        sb.AppendFormat("[tilt{0} bits{1} logical {2}..{3} physical {4}..{5} units{6:X} exp{7}] ", usage == 0x3D ? "X" : "Y", a.bits, a.min, a.max,
+          BitConverter.ToInt32(vc, o + 48), BitConverter.ToInt32(vc, o + 52), BitConverter.ToUInt32(vc, o + 36), BitConverter.ToInt32(vc, o + 32));
+      }
     }
     L("device " + h + " " + sb); devs[h] = d; return d;
   }
   protected override void WndProc(ref Message m) { if (m.Msg == 0xFF) try { Raw(m.LParam); } catch (Exception e) { L("ERR " + e.Message); } base.WndProc(ref m); }
+  // tilt -1..1, positive to the right (X) and towards the user (Y). HidP_GetUsageValue does not sign-extend, so a small
+  // negative tilt would come out as a huge positive one
+  double Tilt(Dev d, Axis a, ushort usage, byte[] rpt) {
+    if (a.max <= 0) return 0;
+    uint v = V(d, DIG, usage, rpt); if (v == uint.MaxValue) return 0;
+    int shift = a.min < 0 && a.bits > 0 && a.bits < 32 ? 32 - a.bits : 0;
+    return (double)(unchecked((int)(v << shift)) >> shift) / a.max;
+  }
+  // pen switches -> flags. Windows pens report erasing as "eraser" (0x45) without "tip" (0x42), so eraser contact counts as
+  // tip down too; "invert" (0x3C) alone is the eraser end hovering
+  static int PenFlags(ushort[] us, uint nu) {
+    int f = 0;
+    for (int i = 0; i < nu; i++) { if (us[i] == 0x32) f |= 1; if (us[i] == 0x42) f |= 2; if (us[i] == 0x44) f |= 4; if (us[i] == 0x45) f |= 2 | 8; if (us[i] == 0x3C) f |= 8; }
+    return f;
+  }
+  // log each combination of switches the first time it appears: shows what this pen really reports
+  List<string> switches = new List<string>();
+  void LogSwitches(ushort[] us, uint nu, int flags) {
+    var sb = new StringBuilder(); for (int i = 0; i < nu; i++) sb.AppendFormat(" {0:X}", us[i]);
+    string s = sb.ToString(); if (switches.Contains(s)) return;
+    switches.Add(s); L("pen switches" + (nu == 0 ? " none" : s) + " -> flags " + flags);
+  }
   void Raw(IntPtr h) {
     int hs = IntPtr.Size == 8 ? 24 : 16; uint sz = 0; GetRawInputData(h, 0x10000003, IntPtr.Zero, ref sz, (uint)hs);
     IntPtr buf = Marshal.AllocHGlobal((int)sz);
@@ -81,10 +108,8 @@ class PenCast : NativeWindow {
         uint x = V(d, GEN, 0x30, rpt), y = V(d, GEN, 0x31, rpt), p = V(d, DIG, 0x30, rpt);
         if (x == uint.MaxValue || y == uint.MaxValue) continue;
         var us = new ushort[16]; uint nu = 16; int flags = 0;
-        if (HidP_GetUsages(0, DIG, d.link, us, ref nu, d.ppd, rpt, (uint)rpt.Length) == 0x110000)
-          for (int i = 0; i < nu; i++) { if (us[i] == 0x32) flags |= 1; if (us[i] == 0x42) flags |= 2; if (us[i] == 0x44) flags |= 4; if (us[i] == 0x45 || us[i] == 0x3C) flags |= 8; }
-        double tx = 0, ty = 0;
-        if (d.tmax > 0) { uint a = V(d, DIG, 0x3D, rpt), b = V(d, DIG, 0x3E, rpt); if (a != uint.MaxValue) tx = (int)a / d.tmax; if (b != uint.MaxValue) ty = (int)b / d.tmax; }
+        if (HidP_GetUsages(0, DIG, d.link, us, ref nu, d.ppd, rpt, (uint)rpt.Length) == 0x110000) { flags = PenFlags(us, nu); LogSwitches(us, nu, flags); }
+        double tx = Tilt(d, d.tiltX, 0x3D, rpt), ty = Tilt(d, d.tiltY, 0x3E, rpt);
         string s = string.Format(CultureInfo.InvariantCulture, "{0:F5} {1:F5} {2:F4} {3:F3} {4:F3} {5}", x / d.xmax, y / d.ymax, p == uint.MaxValue ? 0 : p / d.pmax, tx, ty, flags);
         var bytes = Encoding.ASCII.GetBytes(s); udp.Send(bytes, bytes.Length);
         if (++n % 1000 == 1) L("sent " + n + " last " + s);
