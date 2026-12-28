@@ -1,4 +1,5 @@
 mac/penrelay
+mac/penrelay.conf
 windows/PenCast.exe
 windows/pencast.log
 .DS_Store

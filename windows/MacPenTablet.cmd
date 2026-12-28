@@ -1,7 +1,7 @@
 @echo off
-rem Surface (or any Windows pen tablet) as a pressure tablet for the Mac. Set MAC to your Mac: its .local name, LAN IP
-rem and/or Tailscale IP, separated by "+" (the first that resolves is used). Start "Pen Tablet Host" on the Mac first.
-set MAC=your-mac.local
+rem Surface (or any Windows pen tablet) as a pressure tablet for the Mac. Set MAC to the address in
+rem PENRELAY_BIND on the Mac, usually its Tailscale IP. Start "Pen Tablet Host" on the Mac first.
+set MAC=your-mac-tailscale-ip
 set MOONLIGHT_HOST=Mac
 taskkill /im PenCast.exe /f >nul 2>&1
 start "" "%~dp0PenCast.exe" %MAC%
